@@ -128,6 +128,44 @@ async def test_migrate_entry_from_future_version(hass):
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
 
 
+async def test_setup_entry_sets_missing_unique_id(hass):
+    """Give an entry created before unique IDs the serial of its soundbar."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONFIG_HOST: "192.168.1.100"}, minor_version=2
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ambeo_soundbar.AmbeoSoundbar.connect",
+        AsyncMock(return_value=_mock_api()),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.unique_id == "SN123456"
+
+
+async def test_setup_entry_keeps_unique_id_of_duplicate(hass):
+    """Leave the unique ID unset when another entry already owns the serial."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SN123456",
+        data={CONFIG_HOST: "192.168.1.100"},
+        minor_version=2,
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONFIG_HOST: "192.168.1.100"}, minor_version=2
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ambeo_soundbar.AmbeoSoundbar.connect",
+        AsyncMock(return_value=_mock_api()),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.unique_id is None
+
+
 async def test_setup_entry_without_serial(hass):
     """Fall back to the entry ID when the soundbar reports no serial."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONFIG_HOST: "192.168.1.100"})

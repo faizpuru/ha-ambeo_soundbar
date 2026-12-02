@@ -217,6 +217,22 @@ async def test_zeroconf_updates_host(hass, mock_setup_entry):
     assert entry.data == {CONFIG_HOST: "192.168.1.200"}
 
 
+async def test_zeroconf_known_host_without_unique_id(hass):
+    """Abort when an entry created before unique IDs already uses the host."""
+    MockConfigEntry(
+        domain=DOMAIN, data={CONFIG_HOST: MOCK_HOST}, minor_version=2
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=_zeroconf_info(),
+    )
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_zeroconf_no_serial(hass):
     """Abort when the announce has no serial number."""
     result = await hass.config_entries.flow.async_init(

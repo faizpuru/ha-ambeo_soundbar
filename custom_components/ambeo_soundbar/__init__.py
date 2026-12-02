@@ -125,6 +125,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AmbeoConfigEntry) -> boo
         ) from ex
 
     info = ambeo_api.info
+    if (
+        entry.unique_id is None
+        and info.serial
+        and not hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, info.serial
+        )
+    ):
+        # Entries created before the serial was the unique ID have none,
+        # so discovery and reconfiguration could not match them.
+        hass.config_entries.async_update_entry(entry, unique_id=info.serial)
+
     serial = info.serial or entry.entry_id
     name = info.name
     model = info.model
