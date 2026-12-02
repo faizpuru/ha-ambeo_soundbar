@@ -150,6 +150,7 @@ class AmbeoConfigFlow(ConfigFlow, domain=DOMAIN):
         host = discovery_info.host
         await self.async_set_unique_id(serial)
         self._abort_if_unique_id_configured(updates={CONFIG_HOST: host})
+        self._async_abort_entries_match({CONFIG_HOST: host})
 
         name, _, error = await validate_connection(self.hass, host)
         if error:
