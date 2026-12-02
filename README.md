@@ -27,9 +27,9 @@ This integration brings full local control of your AMBEO soundbar into Home Assi
 | Ambeo Logo brightness | ✅ | ✅ | ✅ |
 | Restart | ✅ | ✅ | ✅ |
 | Decoder Status (diagnostic sensor) | ✅ | ✅ | ✅ |
-| Audio Codec (diagnostic sensor) | ❓ | ✅ | ✅ |
-| Product picture (diagnostic image) | ❓ | ✅ | ❓ |
-| Firmware update (version and download progress) | ❓ | ✅ | ❓ |
+| Audio Codec (diagnostic sensor) | ✅ | ✅ | ✅ |
+| Product picture (diagnostic image) | ✅ | ✅ | ❓ |
+| Firmware update (version and download progress) | ✅ | ✅ | ❓ |
 | Voice Enhancement toggle | ❌ | ✅ | ✅ |
 | LED Bar + Codec LED brightness | ❌ | ✅ | ✅ |
 | Bluetooth Pairing | ❌ | ✅ | ✅ |
