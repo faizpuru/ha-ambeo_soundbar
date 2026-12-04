@@ -1,6 +1,9 @@
 {
   "domain": "ambeo_soundbar",
   "name": "Ambeo Soundbar",
+  "categories": [
+    "media_entertainment.speakers_audio"
+  ],
   "codeowners": [
     "@faizpuru"
   ],
