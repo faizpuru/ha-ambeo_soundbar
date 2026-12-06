@@ -1,3 +1,7 @@
-homeassistant
 ruff
 pre-commit
+pytest-homeassistant-custom-component
+pytest-cov
+aioresponses
+pyambeo==0.7.0
+mypy

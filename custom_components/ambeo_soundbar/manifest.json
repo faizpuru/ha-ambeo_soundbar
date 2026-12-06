@@ -1,6 +1,9 @@
 {
   "domain": "ambeo_soundbar",
   "name": "Ambeo Soundbar",
+  "categories": [
+    "media_entertainment.speakers_audio"
+  ],
   "codeowners": [
     "@faizpuru"
   ],
@@ -12,6 +15,12 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/faizpuru/ha-ambeo_soundbar",
-  "requirements": [],
-  "version": "3.1.0"
+  "requirements": ["pyambeo==0.7.0"],
+  "version": "3.2.0",
+  "zeroconf": [
+    {
+      "type": "_sennheiser._tcp.local.",
+      "name": "ambeo*"
+    }
+  ]
 }

@@ -3,15 +3,13 @@
 import logging
 from dataclasses import dataclass
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from pyambeo import AmbeoError, AmbeoSoundbar, AmbeoUnsupportedModelError
 
-from .api.exceptions import AmbeoConnectionError
-from .api.factory import AmbeoAPIFactory
 from .const import (
     CONFIG_CONCURRENT_REQUESTS,
     CONFIG_CONCURRENT_REQUESTS_DEFAULT,
@@ -42,7 +40,16 @@ class AmbeoData:
 class AmbeoDevice:
     """Represent an Ambeo Soundbar device."""
 
-    def __init__(self, serial, name, manufacturer, model, version, host, port):
+    def __init__(
+        self,
+        serial: str,
+        name: str | None,
+        manufacturer: str,
+        model: str,
+        version: str | None,
+        host: str,
+        port: int,
+    ) -> None:
         """Initialize an Ambeo device."""
         self._serial = serial
         self.name = name
@@ -53,7 +60,7 @@ class AmbeoDevice:
         self.port = port
 
     @property
-    def serial(self):
+    def serial(self) -> str:
         """Return the serial number of the device."""
         return self._serial
 
@@ -62,50 +69,81 @@ async def _async_entry_updated(
     hass: HomeAssistant, config_entry: AmbeoConfigEntry
 ) -> None:
     """Handle entry updates."""
-    host = config_entry.options.get(CONFIG_HOST)
-    config_entry.runtime_data.coordinator.set_endpoint(host)
     await hass.config_entries.async_reload(config_entry.entry_id)
     _LOGGER.info("Successfully updated configuration entries")
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the Ambeo Soundbar integration."""
+async def async_migrate_entry(hass: HomeAssistant, entry: AmbeoConfigEntry) -> bool:
+    """Keep the connection settings in data and the other settings in options."""
+    if entry.version > 1:
+        return False
+
+    if entry.minor_version < 2:
+        data = {CONFIG_HOST: entry.options.get(CONFIG_HOST, entry.data[CONFIG_HOST])}
+        options = {
+            key: value
+            for key, value in {**entry.data, **entry.options}.items()
+            if key in (CONFIG_UPDATE_INTERVAL, CONFIG_CONCURRENT_REQUESTS)
+        }
+        hass.config_entries.async_update_entry(
+            entry, data=data, options=options, minor_version=2
+        )
+        _LOGGER.debug("Migrated config entry to version 1.2")
+
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: AmbeoConfigEntry) -> bool:
     """Set up Ambeo Soundbar from a config entry."""
     _LOGGER.debug("Starting configuration of ambeo entry")
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
 
-    host = entry.options.get(CONFIG_HOST, entry.data.get(CONFIG_HOST))
+    host = entry.data[CONFIG_HOST]
     update_interval = entry.options.get(
-        CONFIG_UPDATE_INTERVAL,
-        entry.data.get(CONFIG_UPDATE_INTERVAL, CONFIG_UPDATE_INTERVAL_DEFAULT),
+        CONFIG_UPDATE_INTERVAL, CONFIG_UPDATE_INTERVAL_DEFAULT
     )
     concurrent_requests = entry.options.get(
-        CONFIG_CONCURRENT_REQUESTS,
-        entry.data.get(CONFIG_CONCURRENT_REQUESTS, CONFIG_CONCURRENT_REQUESTS_DEFAULT),
+        CONFIG_CONCURRENT_REQUESTS, CONFIG_CONCURRENT_REQUESTS_DEFAULT
     )
-    session = async_create_clientsession(hass)
+    session = async_get_clientsession(hass)
 
     try:
-        ambeo_api = await AmbeoAPIFactory.create_api(
-            host, DEFAULT_PORT, TIMEOUT, session
+        ambeo_api = await AmbeoSoundbar.connect(
+            host, session, port=DEFAULT_PORT, timeout=TIMEOUT
         )
-        serial = await ambeo_api.get_serial() or "unknown_serial"
-        model = await ambeo_api.get_model()
-        name = await ambeo_api.get_name()
-        version = await ambeo_api.get_version()
-        sources = await ambeo_api.get_all_sources() or []
-        presets = await ambeo_api.get_all_presets() or []
-    except (AmbeoConnectionError, aiohttp.ClientError) as ex:
-        raise ConfigEntryNotReady(f"Could not connect to {host}: {ex}") from ex
+    except AmbeoUnsupportedModelError as ex:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="unsupported_model",
+            translation_placeholders={"host": host, "error": str(ex)},
+        ) from ex
+    except AmbeoError as ex:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": host, "error": str(ex)},
+        ) from ex
 
+    info = ambeo_api.info
+    if (
+        entry.unique_id is None
+        and info.serial
+        and not hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, info.serial
+        )
+    ):
+        # Entries created before the serial was the unique ID have none,
+        # so discovery and reconfiguration could not match them.
+        hass.config_entries.async_update_entry(entry, unique_id=info.serial)
+
+    serial = info.serial or entry.entry_id
+    name = info.name
+    model = info.model
+    version = info.firmware_version
     device = AmbeoDevice(serial, name, MANUFACTURER, model, version, host, DEFAULT_PORT)
 
     coordinator = AmbeoCoordinator(
-        hass, ambeo_api, sources, presets, update_interval, concurrent_requests
+        hass, ambeo_api, update_interval, concurrent_requests
     )
     await coordinator.async_config_entry_first_refresh()
     await coordinator.async_start_event_listener()
@@ -130,5 +168,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: AmbeoConfigEntry) -> bool:
     """Handle integration unload."""
-    await entry.runtime_data.coordinator.async_stop()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.coordinator.async_stop()
+    return unloaded

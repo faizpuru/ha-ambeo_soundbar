@@ -2,27 +2,34 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from homeassistant.components.media_player.const import (
+    MediaPlayerEntityFeature,
+    RepeatMode,
+)
 from homeassistant.const import STATE_IDLE, STATE_ON, STATE_PLAYING
+from homeassistant.exceptions import ServiceValidationError
+from pyambeo import Capability, PlayMode, Preset, Source
 
-from custom_components.ambeo_soundbar.api.const import Capability
+from custom_components.ambeo_soundbar.coordinator import AmbeoCoordinator
 from custom_components.ambeo_soundbar.media_player import (
     AmbeoMediaPlayer,
     async_setup_entry,
 )
 
 SOURCES = [
-    {"id": "hdmi1", "title": "HDMI 1"},
-    {"id": "optical", "title": "Optical"},
+    Source("hdmi1", "HDMI 1"),
+    Source("optical", "Optical"),
 ]
 
 PRESETS = [
-    {"id": "movies", "title": "Movies"},
-    {"id": "music", "title": "Music"},
+    Preset("movies", "Movies"),
+    Preset("music", "Music"),
 ]
 
 
 def _make_coordinator(data=None, capabilities=None, sources=None, presets=None):
-    coordinator = MagicMock()
+    coordinator = MagicMock(spec=AmbeoCoordinator)
     coordinator.data = data if data is not None else {}
     coordinator.sources = sources or []
     coordinator.presets = presets or []
@@ -30,26 +37,26 @@ def _make_coordinator(data=None, capabilities=None, sources=None, presets=None):
         side_effect=lambda cap: cap in (capabilities or [])
     )
     coordinator.get_volume_step = MagicMock(return_value=0.01)
-    coordinator.get_volume_max = MagicMock(return_value=100)
+    coordinator.get_display_volume_max = MagicMock(return_value=100)
     coordinator.get_state = MagicMock(return_value=STATE_ON)
     coordinator.get_source_title = MagicMock(
         side_effect=lambda sid: next(
-            (s["title"] for s in (sources or []) if s["id"] == sid), None
+            (s.title for s in (sources or []) if s.id == sid), None
         )
     )
     coordinator.get_source_id = MagicMock(
         side_effect=lambda title: next(
-            (s["id"] for s in (sources or []) if s["title"] == title), None
+            (s.id for s in (sources or []) if s.title == title), None
         )
     )
     coordinator.get_preset_title = MagicMock(
         side_effect=lambda pid: next(
-            (p["title"] for p in (presets or []) if p["id"] == pid), None
+            (p.title for p in (presets or []) if p.id == pid), None
         )
     )
     coordinator.get_preset_id = MagicMock(
         side_effect=lambda title: next(
-            (p["id"] for p in (presets or []) if p["title"] == title), None
+            (p.id for p in (presets or []) if p.title == title), None
         )
     )
     coordinator.async_set_volume = AsyncMock()
@@ -62,6 +69,8 @@ def _make_coordinator(data=None, capabilities=None, sources=None, presets=None):
     coordinator.async_media_pause = AsyncMock()
     coordinator.async_media_next_track = AsyncMock()
     coordinator.async_media_previous_track = AsyncMock()
+    coordinator.async_media_seek = AsyncMock()
+    coordinator.async_set_play_mode = AsyncMock()
     return coordinator
 
 
@@ -163,16 +172,13 @@ class TestSource:
         await player.async_select_source("Optical")
         coordinator.async_select_source.assert_awaited_once_with("optical")
 
-    async def test_select_source_unknown_does_nothing(self):
-        """Do nothing when the source title cannot be resolved to an ID."""
+    @pytest.mark.parametrize("source", ["ARC", None])
+    async def test_select_source_unknown_raises(self, source):
+        """Raise a validation error when the source title cannot be resolved."""
         player, coordinator = _make_player(sources=SOURCES)
-        await player.async_select_source("ARC")
-        coordinator.async_select_source.assert_not_awaited()
-
-    async def test_select_source_none_does_nothing(self):
-        """Do nothing when source is None."""
-        player, coordinator = _make_player(sources=SOURCES)
-        await player.async_select_source(None)
+        with pytest.raises(ServiceValidationError) as err:
+            await player.async_select_source(source)
+        assert err.value.translation_key == "invalid_source"
         coordinator.async_select_source.assert_not_awaited()
 
 
@@ -200,16 +206,13 @@ class TestSoundMode:
         await player.async_select_sound_mode("Music")
         coordinator.async_select_sound_mode.assert_awaited_once_with("music")
 
-    async def test_select_sound_mode_unknown_does_nothing(self):
-        """Do nothing when the preset title cannot be resolved to an ID."""
+    @pytest.mark.parametrize("sound_mode", ["Jazz", None])
+    async def test_select_sound_mode_unknown_raises(self, sound_mode):
+        """Raise a validation error when the preset title cannot be resolved."""
         player, coordinator = _make_player(presets=PRESETS)
-        await player.async_select_sound_mode("Jazz")
-        coordinator.async_select_sound_mode.assert_not_awaited()
-
-    async def test_select_sound_mode_none_does_nothing(self):
-        """Do nothing when sound_mode is None."""
-        player, coordinator = _make_player(presets=PRESETS)
-        await player.async_select_sound_mode(None)
+        with pytest.raises(ServiceValidationError) as err:
+            await player.async_select_sound_mode(sound_mode)
+        assert err.value.translation_key == "invalid_sound_mode"
         coordinator.async_select_sound_mode.assert_not_awaited()
 
 
@@ -281,10 +284,42 @@ class TestMediaInfo:
         player, _ = _make_player(data={"player_data": {}})
         assert player.media_duration is None
 
+    def test_media_position_none_for_live_streams(self):
+        """Hide the running counter of live streams (duration 0 or -1000)."""
+        for duration in (0, -1000):
+            player, _ = _make_player(
+                data={
+                    "player_data": {"status": {"duration": duration}},
+                    "play_time": 249461193,
+                    "play_time_updated_at": "now",
+                }
+            )
+            assert player.media_duration is None
+            assert player.media_position is None
+
     def test_media_position_converts_ms(self):
         """Convert play_time from milliseconds to seconds."""
-        player, _ = _make_player(data={"player_data": {}, "play_time": 30000})
+        player, _ = _make_player(
+            data={
+                "player_data": {"status": {"duration": 240000}},
+                "play_time": 30000,
+                "play_time_updated_at": "now",
+            }
+        )
         assert player.media_position == 30.0
+        assert player.media_position_updated_at == "now"
+
+    def test_media_position_none_without_duration(self):
+        """Hide the running counter of inputs without a duration (HDMI…)."""
+        player, _ = _make_player(
+            data={
+                "player_data": {},
+                "play_time": 249461193,
+                "play_time_updated_at": "now",
+            }
+        )
+        assert player.media_position is None
+        assert player.media_position_updated_at is None
 
     def test_media_position_none_when_missing(self):
         """Return None when play_time is absent from coordinator data."""
@@ -321,6 +356,108 @@ class TestMediaInfo:
         )
         assert player.media_album_name == "Album B"
 
+    def test_media_title_from_description(self):
+        """Fall back to the trackRoles description before mediaRoles."""
+        player, _ = _make_player(
+            data={
+                "player_data": {
+                    "trackRoles": {"title": "", "description": "NRJ"},
+                    "mediaRoles": {"title": "Google Cast"},
+                }
+            }
+        )
+        assert player.media_title == "NRJ"
+
+    def test_media_artist_from_media_roles(self):
+        """Fall back to mediaRoles metaData for the artist."""
+        player, _ = _make_player(
+            data={
+                "player_data": {
+                    "trackRoles": {"title": "Song"},
+                    "mediaRoles": {"mediaData": {"metaData": {"artist": "Artist A"}}},
+                }
+            }
+        )
+        assert player.media_artist == "Artist A"
+
+
+def _metadata_player(track_meta=None, media_meta=None):
+    player_data = {}
+    if track_meta is not None:
+        player_data["trackRoles"] = {"mediaData": {"metaData": track_meta}}
+    if media_meta is not None:
+        player_data["mediaRoles"] = {"mediaData": {"metaData": media_meta}}
+    player, _ = _make_player(data={"player_data": player_data})
+    return player
+
+
+class TestAppMetadata:
+    """Tests for app and playlist metadata."""
+
+    def test_spotify(self):
+        """Derive the app name from the service ID and expose the playlist."""
+        player = _metadata_player(
+            {
+                "serviceID": "spotify",
+                "playLogicPath": "spotify:playlogic",
+                "playbackSourceId": "Martin Garrix Radio ",
+                "album": "Album B",
+            }
+        )
+        assert player.app_id == "spotify"
+        assert player.app_name == "Spotify"
+        assert player.media_playlist == "Martin Garrix Radio"
+        assert player.media_album_name == "Album B"
+
+    def test_google_cast_uses_external_app_name(self):
+        """Prefer the casting app name over the service override."""
+        player = _metadata_player(
+            {
+                "serviceNameOverride": "Casting TuneIn Free",
+                "externalAppName": "TuneIn Free",
+            },
+            {"serviceID": "googlecast", "playLogicPath": "googlecastlite:playlogic"},
+        )
+        assert player.app_id == "googlecast"
+        assert player.app_name == "TuneIn Free"
+        assert player.media_playlist is None
+
+    def test_alexa_uses_service_name_override(self):
+        """Use the service override for Alexa skills (TuneIn…)."""
+        player = _metadata_player(
+            {
+                "serviceNameOverride": "TuneIn",
+                "serviceID": "avs",
+                "playLogicPath": "avs:playlogic/Audio",
+            }
+        )
+        assert player.app_name == "TuneIn"
+
+    def test_alexa_without_override(self):
+        """Map known service IDs to their display name."""
+        player = _metadata_player(
+            {
+                "serviceNameOverride": "",
+                "serviceID": "avs",
+                "playLogicPath": "avs:playlogic/Audio",
+            }
+        )
+        assert player.app_name == "Alexa"
+
+    def test_physical_input_has_no_app(self):
+        """Do not report physical inputs (HDMI…) as apps."""
+        meta = {"serviceID": "HDMI", "playLogicPath": "imx8af:playlogic"}
+        player = _metadata_player(meta, meta)
+        assert player.app_id is None
+        assert player.app_name is None
+
+    def test_no_metadata(self):
+        """Return None when nothing is playing."""
+        player, _ = _make_player(data={"player_data": {}})
+        assert player.app_id is None
+        assert player.app_name is None
+        assert player.media_playlist is None
+
 
 class TestSupportedFeatures:
     """Tests for the supported_features bitmask."""
@@ -343,6 +480,109 @@ class TestSupportedFeatures:
         assert not (features & MediaPlayerEntityFeature.TURN_ON)
         assert not (features & MediaPlayerEntityFeature.TURN_OFF)
 
+    def test_streaming_controls(self):
+        """Announce the controls the stream accepts."""
+        player, _ = _make_player(
+            data={
+                "player_data": {
+                    "status": {"duration": 237520},
+                    "controls": {
+                        "next_": True,
+                        "previous": True,
+                        "seekTime": True,
+                        "playMode": {"shuffle": True, "repeatAll": True},
+                    },
+                }
+            }
+        )
+        features = player.supported_features
+        for feature in (
+            MediaPlayerEntityFeature.NEXT_TRACK,
+            MediaPlayerEntityFeature.PREVIOUS_TRACK,
+            MediaPlayerEntityFeature.SEEK,
+            MediaPlayerEntityFeature.SHUFFLE_SET,
+            MediaPlayerEntityFeature.REPEAT_SET,
+        ):
+            assert features & feature
+
+    def test_physical_input_controls(self):
+        """Keep play and pause only when the stream accepts no other control."""
+        player, _ = _make_player(
+            data={
+                "player_data": {
+                    "controls": {"pause": False, "previous": False, "next_": False}
+                }
+            }
+        )
+        features = player.supported_features
+        assert features & MediaPlayerEntityFeature.PLAY
+        assert features & MediaPlayerEntityFeature.PAUSE
+        for feature in (
+            MediaPlayerEntityFeature.NEXT_TRACK,
+            MediaPlayerEntityFeature.PREVIOUS_TRACK,
+            MediaPlayerEntityFeature.SEEK,
+            MediaPlayerEntityFeature.SHUFFLE_SET,
+            MediaPlayerEntityFeature.REPEAT_SET,
+        ):
+            assert not features & feature
+
+    def test_no_seek_on_live_streams(self):
+        """Do not announce seeking without a track duration."""
+        player, _ = _make_player(
+            data={"player_data": {"status": {}, "controls": {"seekTime": True}}}
+        )
+        assert not player.supported_features & MediaPlayerEntityFeature.SEEK
+
+    @pytest.mark.parametrize("play_mode", [{}, {"shuffle": False}])
+    def test_no_play_mode_when_none_accepted(self, play_mode):
+        """Do not announce shuffle and repeat when no play mode is accepted."""
+        player, _ = _make_player(
+            data={"player_data": {"controls": {"playMode": play_mode}}}
+        )
+        assert not player.supported_features & MediaPlayerEntityFeature.SHUFFLE_SET
+
+
+class TestShuffleRepeat:
+    """Tests for the shuffle and repeat modes."""
+
+    @pytest.mark.parametrize(
+        ("mode", "shuffle", "repeat"),
+        [
+            ("normal", False, RepeatMode.OFF),
+            ("shuffleRepeatAll", True, RepeatMode.ALL),
+            ("repeatOne", False, RepeatMode.ONE),
+            ("unknown", None, None),
+            (None, None, None),
+        ],
+    )
+    def test_state(self, mode, shuffle, repeat):
+        """Split the device play mode into shuffle and repeat."""
+        player, _ = _make_player(data={"play_mode": mode})
+        assert player.shuffle is shuffle
+        assert player.repeat == repeat
+
+    async def test_set_shuffle_keeps_repeat(self):
+        """Combine the new shuffle state with the current repeat mode."""
+        player, coordinator = _make_player(data={"play_mode": "repeatAll"})
+        await player.async_set_shuffle(True)
+        coordinator.async_set_play_mode.assert_awaited_once_with(
+            PlayMode.SHUFFLE_REPEAT_ALL
+        )
+
+    async def test_set_repeat_keeps_shuffle(self):
+        """Combine the new repeat mode with the current shuffle state."""
+        player, coordinator = _make_player(data={"play_mode": "shuffle"})
+        await player.async_set_repeat(RepeatMode.ONE)
+        coordinator.async_set_play_mode.assert_awaited_once_with(
+            PlayMode.SHUFFLE_REPEAT_ONE
+        )
+
+    async def test_set_repeat_from_unknown_mode(self):
+        """Start from no shuffle when the current mode is unknown."""
+        player, coordinator = _make_player(data={})
+        await player.async_set_repeat(RepeatMode.ALL)
+        coordinator.async_set_play_mode.assert_awaited_once_with(PlayMode.REPEAT_ALL)
+
 
 class TestPlayback:
     """Tests for playback control actions."""
@@ -364,6 +604,12 @@ class TestPlayback:
         player, coordinator = _make_player()
         await player.async_media_next_track()
         coordinator.async_media_next_track.assert_awaited_once()
+
+    async def test_media_seek(self):
+        """Seek in milliseconds."""
+        player, coordinator = _make_player()
+        await player.async_media_seek(30.5)
+        coordinator.async_media_seek.assert_awaited_once_with(30500)
 
     async def test_previous_track(self):
         """Delegate previous track to coordinator.async_media_previous_track."""

@@ -1,12 +1,39 @@
 """Number entities for Ambeo Soundbar integration."""
 
+from typing import Any
+
 from homeassistant.components.number import NumberDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from pyambeo import Capability, StateKey
 
-from . import AmbeoConfigEntry
-from .api.const import Capability
+from . import AmbeoConfigEntry, AmbeoDevice
+from .coordinator import AmbeoCoordinator
 from .entity import AmbeoBaseNumber
+
+PARALLEL_UPDATES = 1
+
+
+class _RangedNumber(AmbeoBaseNumber):
+    """Number whose bounds are reported by the soundbar.
+
+    The class attributes are used when the soundbar does not report them.
+    """
+
+    _range_key: StateKey
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the number and apply the bounds of the soundbar."""
+        super().__init__(*args, **kwargs)
+        bounds = self.coordinator.get_range(self._range_key)
+        if bounds is None:
+            return
+        self._attr_native_min_value = bounds.min
+        self._attr_native_max_value = bounds.max
+        self._attr_native_step = bounds.step
+        if bounds.unit:
+            self._attr_native_unit_of_measurement = bounds.unit
 
 
 class NativeVolume(AmbeoBaseNumber):
@@ -16,82 +43,65 @@ class NativeVolume(AmbeoBaseNumber):
     _attr_native_min_value = 0
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, coordinator, device):
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the native volume number entity."""
         super().__init__(
             coordinator,
             device,
-            "Volume (native)",
+            "native_volume",
             "volume",
             "async_set_volume",
-            unique_id_suffix="Native Volume",
         )
 
     @property
-    def native_max_value(self):
-        """Return the maximum native volume value."""
-        return self.coordinator.get_volume_max()
+    def native_max_value(self) -> float:
+        """Return the maximum volume shown by the soundbar."""
+        return self.coordinator.get_display_volume_max()
 
     @property
-    def native_value(self):
-        """Return the current native volume value."""
+    def native_value(self) -> int | None:
+        """Return the volume shown by the soundbar.
+
+        The Max shows half of the device volume, rounded down.
+        """
         if self.coordinator.data and "volume" in self.coordinator.data:
-            return round(
+            return int(
                 self.coordinator.data["volume"]
-                * self.coordinator.get_volume_max()
-                / 100
+                * self.coordinator.get_display_volume_max()
+                // 100
             )
         return None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set the native volume."""
+        """Set the volume from the scale shown by the soundbar."""
         await self.coordinator.async_set_volume(
-            round(value * 100 / self.coordinator.get_volume_max())
+            round(value * 100 / self.coordinator.get_display_volume_max())
         )
 
 
-class SubWooferVolume(AmbeoBaseNumber):
+class SubWooferVolume(_RangedNumber):
     """Number entity for subwoofer volume."""
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_step = 1
+    _attr_native_min_value = -10
+    _attr_native_max_value = 10
+    _attr_native_unit_of_measurement = "dB"
+    _attr_device_class = NumberDeviceClass.SOUND_PRESSURE
+    _range_key = StateKey.SUBWOOFER_VOLUME
 
-    def __init__(self, coordinator, device):
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the subwoofer volume number entity."""
         super().__init__(
             coordinator,
             device,
-            "Subwoofer Volume",
+            "subwoofer_volume",
             "subwoofer_volume",
             "async_set_subwoofer_volume",
         )
 
-    @property
-    def native_step(self):
-        """Return the step value for the subwoofer volume."""
-        return 1
 
-    @property
-    def native_min_value(self):
-        """Return the minimum value for the subwoofer volume."""
-        return self.coordinator.get_subwoofer_min_value()
-
-    @property
-    def native_max_value(self):
-        """Return the maximum value for the subwoofer volume."""
-        return self.coordinator.get_subwoofer_max_value()
-
-    @property
-    def native_unit_of_measurement(self):
-        """Return the unit of measurement for the subwoofer volume."""
-        return "dB"
-
-    @property
-    def device_class(self):
-        """Return the device class for the subwoofer volume."""
-        return NumberDeviceClass.SOUND_PRESSURE
-
-
-class VoiceEnhancementLevel(AmbeoBaseNumber):
+class VoiceEnhancementLevel(_RangedNumber):
     """Number entity for the voice enhancement level."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -100,23 +110,21 @@ class VoiceEnhancementLevel(AmbeoBaseNumber):
     _attr_native_min_value = 0
     _attr_native_max_value = 3
     _attr_native_unit_of_measurement = "Level"
+    _integer = True
+    _range_key = StateKey.VOICE_ENHANCEMENT_LEVEL
 
-    def __init__(self, coordinator, device):
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the voice enhancement level number entity."""
         super().__init__(
             coordinator,
             device,
-            "Voice Enhancement Level",
+            "voice_enhancement_level",
             "voice_enhancement_level",
             "async_set_voice_enhancement_level",
         )
 
-    async def async_set_native_value(self, value: float) -> None:
-        """Set the voice enhancement level."""
-        await self.coordinator.async_set_voice_enhancement_level(int(value))
 
-
-class CenterVolume(AmbeoBaseNumber):
+class CenterVolume(_RangedNumber):
     """Number entity for the center channel volume."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -125,23 +133,21 @@ class CenterVolume(AmbeoBaseNumber):
     _attr_native_max_value = 6
     _attr_native_unit_of_measurement = "dB"
     _attr_device_class = NumberDeviceClass.SOUND_PRESSURE
+    _integer = True
+    _range_key = StateKey.CENTER_VOLUME
 
-    def __init__(self, coordinator, device):
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the center volume number entity."""
         super().__init__(
             coordinator,
             device,
-            "Center Volume",
+            "center_volume",
             "center_volume",
             "async_set_center_volume",
         )
 
-    async def async_set_native_value(self, value: float) -> None:
-        """Set the center volume."""
-        await self.coordinator.async_set_center_volume(int(value))
 
-
-class _SpeakerLevel(AmbeoBaseNumber):
+class _SpeakerLevel(_RangedNumber):
     """Base for speaker level numbers (dB, -12 to 12, CONFIG category)."""
 
     _attr_native_step = 1
@@ -150,64 +156,69 @@ class _SpeakerLevel(AmbeoBaseNumber):
     _attr_native_unit_of_measurement = "dB"
     _attr_device_class = NumberDeviceClass.SOUND_PRESSURE
     _attr_entity_category = EntityCategory.CONFIG
-
-    async def async_set_native_value(self, value: float) -> None:
-        if not self._set_method:
-            raise ValueError(f"{self.__class__.__name__} has no set method configured")
-        await getattr(self.coordinator, self._set_method)(int(value))
+    _integer = True
 
 
 class CenterSpeakerLevel(_SpeakerLevel):
     """Number entity for the center speaker level."""
 
-    def __init__(self, coordinator, device):
+    _range_key = StateKey.CENTER_SPEAKER_LEVEL
+
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the center speaker level number entity."""
         super().__init__(
             coordinator,
             device,
-            "Speaker Level - Center",
+            "center_speaker_level",
             "center_speaker_level",
             "async_set_center_speaker_level",
+            unique_id_suffix="Speaker Level - Center",
         )
 
 
 class SideFiringLevel(_SpeakerLevel):
     """Number entity for the side-firing speaker level."""
 
-    def __init__(self, coordinator, device):
+    _range_key = StateKey.SIDE_FIRING_LEVEL
+
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the side-firing speaker level number entity."""
         super().__init__(
             coordinator,
             device,
-            "Speaker Level - Side Firing",
+            "side_firing_level",
             "side_firing_level",
             "async_set_side_firing_level",
+            unique_id_suffix="Speaker Level - Side Firing",
         )
 
 
 class UpFiringLevel(_SpeakerLevel):
     """Number entity for the up-firing speaker level."""
 
-    def __init__(self, coordinator, device):
+    _range_key = StateKey.UP_FIRING_LEVEL
+
+    def __init__(self, coordinator: AmbeoCoordinator, device: AmbeoDevice) -> None:
         """Initialize the up-firing speaker level number entity."""
         super().__init__(
             coordinator,
             device,
-            "Speaker Level - Up Firing",
+            "up_firing_level",
             "up_firing_level",
             "async_set_up_firing_level",
+            unique_id_suffix="Speaker Level - Up Firing",
         )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: AmbeoConfigEntry,
-    async_add_entities,
-):
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up the number entities from a config entry created in the integrations UI."""
     coordinator = config_entry.runtime_data.coordinator
     ambeo_device = config_entry.runtime_data.device
-    entities = []
+    entities: list[AmbeoBaseNumber] = []
     if coordinator.has_capability(Capability.NATIVE_VOLUME):
         entities.append(NativeVolume(coordinator, ambeo_device))
     if (

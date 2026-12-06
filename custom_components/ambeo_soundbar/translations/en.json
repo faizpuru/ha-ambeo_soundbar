@@ -1,23 +1,43 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Connect to Ambeo Soundbar",
         "data": {
-          "host": "Host",
-          "update_interval": "Update interval (seconds)"
+          "host": "Host"
         },
         "data_description": {
-          "host": "Hostname or IP address of the Ambeo Soundbar (e.g., ambeo.local or 192.168.1.x)",
-          "update_interval": "How often to poll the soundbar for updates (default: 30s)"
+          "host": "Hostname or IP address of the Ambeo Soundbar (e.g., ambeo.local or 192.168.1.x)"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Discovered Ambeo Soundbar",
+        "description": "Do you want to add {name} ({host})?"
+      },
+      "reconfigure": {
+        "title": "Change the soundbar host",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of the Ambeo Soundbar (e.g., ambeo.local or 192.168.1.x)"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to the Ambeo Soundbar. Please verify the host and ensure the soundbar is powered on."
+      "cannot_connect": "Failed to connect to the Ambeo Soundbar. Please verify the host and ensure the soundbar is powered on.",
+      "unsupported_model": "This soundbar model is not supported.",
+      "unknown": "Unexpected error. Check the logs for details."
     },
     "abort": {
-      "already_configured": "Device is already configured"
+      "already_configured": "Device is already configured",
+      "no_serial": "The soundbar did not report a serial number, so it cannot be identified.",
+      "reconfigure_successful": "The soundbar host has been updated.",
+      "different_device": "This host is a different soundbar. Add it as a new device instead.",
+      "cannot_connect": "Failed to connect to the Ambeo Soundbar.",
+      "unsupported_model": "This soundbar model is not supported.",
+      "unknown": "Unexpected error. Check the logs for details."
     }
   },
   "options": {
@@ -25,19 +45,138 @@
       "init": {
         "title": "Ambeo Soundbar Settings",
         "data": {
-          "host": "Host",
           "update_interval": "Update interval (seconds)",
           "concurrent_requests": "Max concurrent requests"
         },
         "data_description": {
-          "host": "Hostname or IP address of the Ambeo Soundbar (e.g., ambeo.local or 192.168.1.x)",
           "update_interval": "How often to poll the soundbar for updates (default: 30s)",
           "concurrent_requests": "Maximum number of simultaneous HTTP requests sent to the soundbar during a poll cycle. Lower values reduce load on the device's embedded server (default: 3)."
         }
       }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "eco_mode": {
+        "name": "Eco Mode"
+      }
     },
-    "error": {
-      "cannot_connect": "Failed to connect to the Ambeo Soundbar. Please verify the host and ensure the soundbar is powered on."
+    "button": {
+      "restart": {
+        "name": "Restart"
+      },
+      "reset_expert_settings": {
+        "name": "Reset Expert Settings"
+      }
+    },
+    "image": {
+      "product_picture": {
+        "name": "Picture"
+      }
+    },
+    "light": {
+      "led_bar": {
+        "name": "LED Bar"
+      },
+      "codec_led": {
+        "name": "Codec LED"
+      },
+      "logo": {
+        "name": "Logo"
+      },
+      "display": {
+        "name": "Display"
+      }
+    },
+    "number": {
+      "native_volume": {
+        "name": "Volume (native)"
+      },
+      "subwoofer_volume": {
+        "name": "Subwoofer Volume"
+      },
+      "voice_enhancement_level": {
+        "name": "Voice Enhancement Level"
+      },
+      "center_volume": {
+        "name": "Center Volume"
+      },
+      "center_speaker_level": {
+        "name": "Speaker Level - Center"
+      },
+      "side_firing_level": {
+        "name": "Speaker Level - Side Firing"
+      },
+      "up_firing_level": {
+        "name": "Speaker Level - Up Firing"
+      }
+    },
+    "select": {
+      "ambeo_mode_level": {
+        "name": "Ambeo Mode"
+      },
+      "source": {
+        "name": "Source"
+      },
+      "sound_mode": {
+        "name": "Sound Mode"
+      }
+    },
+    "sensor": {
+      "decoder_status": {
+        "name": "Decoder Status"
+      },
+      "audio_codec": {
+        "name": "Audio Codec",
+        "state": {
+          "no_signal": "No signal"
+        }
+      }
+    },
+    "switch": {
+      "night_mode": {
+        "name": "Night Mode"
+      },
+      "ambeo_mode": {
+        "name": "Ambeo Mode"
+      },
+      "sound_feedback": {
+        "name": "Sound Feedback"
+      },
+      "voice_enhancement": {
+        "name": "Voice Enhancement"
+      },
+      "subwoofer_status": {
+        "name": "Subwoofer Status"
+      },
+      "bluetooth_pairing": {
+        "name": "Bluetooth Pairing"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_source": {
+      "message": "Unknown source: {source}"
+    },
+    "invalid_sound_mode": {
+      "message": "Unknown sound mode: {sound_mode}"
+    },
+    "cannot_connect": {
+      "message": "Could not connect to the soundbar at {host}: {error}"
+    },
+    "unsupported_model": {
+      "message": "The soundbar at {host} is not supported: {error}"
+    },
+    "update_failed": {
+      "message": "Error communicating with the soundbar: {error}"
+    },
+    "command_failed": {
+      "message": "The soundbar rejected the command {command}: {error}"
     }
   }
 }
